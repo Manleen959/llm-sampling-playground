@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How an LLM picks the next word</title>
+<style>
+  body { font-family: Arial, Helvetica, sans-serif; max-width: 640px; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; color: #222; }
+  h1 { font-size: 1.6rem; }
+  .control { margin: 0.5rem 0; }
+  .control label { display: inline-block; width: 7rem; }
+  table { border-collapse: collapse; width: 100%; margin: 1rem 0; }
+  th, td { border-bottom: 1px solid #ddd; padding: 0.3rem 0.5rem; text-align: left; }
+  td.pct { text-align: right; width: 4rem; }
+  .bar { height: 14px; background: #4a6fa5; }
+  tr.removed { color: #999; }
+  tr.removed .bar { background: #ccc; }
+  button { padding: 0.4rem 0.9rem; }
+  footer { margin-top: 2rem; font-size: 0.9rem; color: #555; }
+</style>
+</head>
+<body>
+<main>
+  <h1>How an LLM picks the next word</h1>
+  <p>A language model gives every possible next word a score and then picks one. Change the settings below to see how temperature, top-k and top-p change the chances.</p>
+
+  <p><strong>The cat sat on the ...</strong></p>
+
+  <div class="control">
+    <label for="temp">Temperature</label>
+    <input type="range" id="temp" min="0.1" max="2" step="0.05" value="1">
+    <output id="tempOut">1.00</output>
+  </div>
+  <div class="control">
+    <label for="topk">Top-k</label>
+    <input type="range" id="topk" min="1" max="7" step="1" value="7">
+    <output id="topkOut">7</output>
+  </div>
+  <div class="control">
+    <label for="topp">Top-p</label>
+    <input type="range" id="topp" min="0.1" max="1" step="0.05" value="1">
+    <output id="toppOut">1.00</output>
+  </div>
+
+  <table>
+    <thead>
+      <tr><th>Word</th><th>Chance</th><th></th></tr>
+    </thead>
+    <tbody id="results"></tbody>
+  </table>
+
+  <button type="button" id="sampleBtn">Pick 20 words</button>
+  <p id="samples"></p>
+</main>
+
+<footer>
+  <p>The scores for each word are made up for this example, they are not from a real model. Made after finishing the course Generative AI with Large Language Models (DeepLearning.AI and AWS).</p>
+</footer>
+
+<script>
+const words = ["mat", "sofa", "floor", "roof", "keyboard", "moon", "banana"];
+const scores = [4.0, 3.2, 2.9, 2.0, 1.6, 0.8, 0.2];
+
+function getChances() {
+  const temp = Number(document.getElementById("temp").value);
+  const k = Number(document.getElementById("topk").value);
+  const p = Number(document.getElementById("topp").value);
+
+  // softmax with temperature
+  const exps = scores.map(s => Math.exp(s / temp));
+  const sum = exps.reduce((a, b) => a + b, 0);
+  const probs = exps.map(e => e / sum);
+
+  // words are already sorted from most to least likely
+  const keep = probs.map((_, i) => i < k);
+
+  // top-p: stop once the kept words add up to p
+  let total = 0;
+  let done = false;
+  for (let i = 0; i < probs.length; i++) {
+    if (!keep[i]) continue;
+    if (done) { keep[i] = false; continue; }
+    total += probs[i];
+    if (total >= p - 0.000001) done = true;
+  }
+
+  // renormalise what is left
+  let left = 0;
+  probs.forEach((x, i) => { if (keep[i]) left += x; });
+
+  return words.map((w, i) => ({
+    word: w,
+    original: probs[i],
+    kept: keep[i],
+    chance: keep[i] ? probs[i] / left : 0
+  }));
+}
+
+function show() {
+  document.getElementById("tempOut").textContent = Number(document.getElementById("temp").value).toFixed(2);
+  document.getElementById("topkOut").textContent = document.getElementById("topk").value;
+  document.getElementById("toppOut").textContent = Number(document.getElementById("topp").value).toFixed(2);
+
+  const rows = getChances().map(r => {
+    const width = (r.kept ? r.chance : r.original) * 100;
+    const label = r.kept ? Math.round(r.chance * 100) + "%" : "removed";
+    return '<tr class="' + (r.kept ? "" : "removed") + '"><td>' + r.word +
+      '</td><td class="pct">' + label +
+      '</td><td><div class="bar" style="width:' + width.toFixed(1) + '%"></div></td></tr>';
+  });
+  document.getElementById("results").innerHTML = rows.join("");
+  document.getElementById("samples").textContent = "";
+}
+
+function pickOne(chances) {
+  let r = Math.random();
+  for (const c of chances) {
+    if (!c.kept) continue;
+    if (r <= c.chance) return c.word;
+    r -= c.chance;
+  }
+  return chances.find(c => c.kept).word;
+}
+
+function pick20() {
+  const chances = getChances();
+  const counts = {};
+  for (let i = 0; i < 20; i++) {
+    const w = pickOne(chances);
+    counts[w] = (counts[w] || 0) + 1;
+  }
+  const text = Object.keys(counts)
+    .sort((a, b) => counts[b] - counts[a])
+    .map(w => w + " x" + counts[w])
+    .join(", ");
+  document.getElementById("samples").textContent = text;
+}
+
+["temp", "topk", "topp"].forEach(id => document.getElementById(id).addEventListener("input", show));
+document.getElementById("sampleBtn").addEventListener("click", pick20);
+show();
+</script>
+</body>
+</html>
